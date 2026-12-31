@@ -3,7 +3,6 @@ name: Build In-Game Patcher
   workflow_dispatch:
 permissions:
   contents: read
-
 jobs:
   release:
     runs-on: windows-2022
@@ -13,17 +12,49 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify source tree and BOS changes
-        shell: pwsh
+      - name: Check BOS edits and adapt console selection in the temporary checkout
+        shell: python
         run: |
-          foreach ($file in 'CMakeLists.txt','CMakePresets.json','vcpkg.json','cmake/ports','src/BOS.cpp') {
-            if (!(Test-Path $file)) { throw "Missing $file. Use the full In-Game_Patcher fork." }
-          }
-          foreach ($file in 'src/plugin.cpp','src/MCP.cpp','src/BOSConflictResolver.cpp','include/BOS.h','include/BOSConflictResolver.h') {
-            if (!(Select-String -Path $file -SimpleMatch 'BaseObjectSwapper' -Quiet)) {
-              throw "BOS edits missing from $file"
-            }
-          }
+          import re
+          from pathlib import Path
+          for file in ('src/plugin.cpp','src/MCP.cpp','src/BOSConflictResolver.cpp','include/BOS.h','include/BOSConflictResolver.h'):
+              if b'BaseObjectSwapper' not in Path(file).read_bytes():
+                  raise SystemExit(f'BOS changes missing in {file}')
+          for filename, var in [('Hooks.cpp','consoleRef'),('MCP.cpp','ref')]:
+              path = Path('src') / filename
+              source = path.read_bytes().decode('utf-8')
+              if 'GetSelectedRef640' not in source:
+                  print(f'{path}: no legacy call, leaving unchanged')
+                  continue
+              pattern = (
+                  r'(?m)^(?P<indent>[ \t]*)RE::TESObjectREFR\*\s+' + var + r'\s*=\s*nullptr;'
+                  r'(?:\s*//[^\r\n]*)*\s*if\s*\(Version\.compare\(REL::Version\(1,\s*6,\s*1130\)\)'
+                  r'\s*==\s*std::strong_ordering::less\)\s*\{\s*'
+                  + var + r'\s*=\s*RE::Console::GetSelectedRef640\(\)\.get\(\);[^\r\n]*'
+                  r'\s*\}\s*else\s*\{\s*'
+                  + var + r'\s*=\s*RE::Console::GetSelectedRef\(\)\.get\(\);[^\r\n]*\s*\}'
+              )
+              match = re.search(pattern,source)
+              if not match or source.count('GetSelectedRef640') != 1:
+                  raise SystemExit(f'Unexpected console code in {path}. Inspect before adapting.')
+              lines = [
+                  'RE::NiPointer<RE::TESObjectREFR> selectedRef;',
+                  'if (Version.compare(REL::Version(1, 6, 1130)) == std::strong_ordering::less) {',
+                  '    selectedRef = RE::Console::GetSelectedRef();',
+                  '} else {',
+                  '    static REL::Relocation<RE::ObjectRefHandle*> selectedHandle{ REL::ID(504099) };',
+                  '    selectedRef = selectedHandle->get();',
+                  '}',
+                  f'RE::TESObjectREFR* {var} = selectedRef.get();'
+              ]
+              nl = '\r\n' if '\r\n' in source else '\n'
+              block = nl.join(match['indent'] + line for line in lines)
+              path.write_bytes((source[:match.start()] + block + source[match.end():]).encode('utf-8'))
+              print(f'{path}: adapted console selection for CharmedBaryon CommonLibSSE-NG')
+          for folder in ('src','include'):
+              for path in Path(folder).rglob('*'):
+                  if path.suffix in ('.cpp','.h','.hpp') and b'GetSelectedRef640' in path.read_bytes():
+                      raise SystemExit(f'Additional legacy call in {path}')
 
       - name: Set up CommonLibSSE-NG and vcpkg
         shell: pwsh
@@ -31,12 +62,15 @@ jobs:
           $lib = Join-Path $env:RUNNER_TEMP 'CommonLibSSE-NG'
           $vcpkg = Join-Path $env:RUNNER_TEMP 'vcpkg'
           git clone --recursive https://github.com/CharmedBaryon/CommonLibSSE-NG.git $lib
-          if ($LASTEXITCODE) { throw 'CommonLibSSE-NG checkout failed' }
+          if ($LASTEXITCODE) { throw 'CommonLib checkout failed' }
           git -C $lib rev-parse HEAD
+          if (!(Select-String -Path "$lib/include/RE/Offsets.h" -Pattern 'SelectedRef\s*=\s*RELOCATION_ID\(519394,\s*405935\)' -Quiet)) {
+            throw 'CommonLib console mapping changed. Review before building.'
+          }
           git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $vcpkg
           if ($LASTEXITCODE) { throw 'vcpkg checkout failed' }
           git -C $vcpkg rev-parse HEAD
-          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE) { throw 'vcpkg bootstrap failed' }
           "COMMONLIB_SSE_FOLDER=$lib" >> $env:GITHUB_ENV
           "VCPKG_ROOT=$vcpkg" >> $env:GITHUB_ENV
@@ -46,23 +80,14 @@ jobs:
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
           if errorlevel 1 exit /b 1
-          cmake --version
           cmake --preset release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           if errorlevel 1 exit /b 1
           cmake --build build\release --target In-Game_Patcher --parallel 2
           if errorlevel 1 exit /b 1
 
-      - name: Stage MO2 package
-        shell: pwsh
-        run: |
-          $dll = @(Get-ChildItem build/release -Recurse -File -Filter 'In-Game_Patcher.dll')
-          if ($dll.Count -ne 1 -or $dll[0].Length -eq 0) { throw 'Expected one compiled In-Game_Patcher.dll' }
-          New-Item -ItemType Directory -Force -Path package/SKSE/Plugins | Out-Null
-          Copy-Item $dll[0].FullName -Destination package/SKSE/Plugins/
-          Get-FileHash package/SKSE/Plugins/In-Game_Patcher.dll
-
-      - uses: actions/upload-artifact@v7
+      - name: Upload standalone DLL
+        uses: actions/upload-artifact@v7
         with:
-          name: In-Game-Patcher-BOS-MO2
-          path: package/
+          path: build/release/In-Game_Patcher.dll
+          archive: false
           if-no-files-found: error
