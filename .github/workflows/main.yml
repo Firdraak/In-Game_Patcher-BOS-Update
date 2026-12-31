@@ -1,0 +1,68 @@
+name: Build In-Game Patcher
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify source tree and BOS changes
+        shell: pwsh
+        run: |
+          foreach ($file in 'CMakeLists.txt','CMakePresets.json','vcpkg.json','cmake/ports','src/BOS.cpp') {
+            if (!(Test-Path $file)) { throw "Missing $file. Use the full In-Game_Patcher fork." }
+          }
+          foreach ($file in 'src/plugin.cpp','src/MCP.cpp','src/BOSConflictResolver.cpp','include/BOS.h','include/BOSConflictResolver.h') {
+            if (!(Select-String -Path $file -SimpleMatch 'BaseObjectSwapper' -Quiet)) {
+              throw "BOS edits missing from $file"
+            }
+          }
+
+      - name: Set up CommonLibSSE-NG and vcpkg
+        shell: pwsh
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'CommonLibSSE-NG'
+          $vcpkg = Join-Path $env:RUNNER_TEMP 'vcpkg'
+          git clone --recursive https://github.com/CharmedBaryon/CommonLibSSE-NG.git $lib
+          if ($LASTEXITCODE) { throw 'CommonLibSSE-NG checkout failed' }
+          git -C $lib rev-parse HEAD
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $vcpkg
+          if ($LASTEXITCODE) { throw 'vcpkg checkout failed' }
+          git -C $vcpkg rev-parse HEAD
+          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE) { throw 'vcpkg bootstrap failed' }
+          "COMMONLIB_SSE_FOLDER=$lib" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$vcpkg" >> $env:GITHUB_ENV
+
+      - name: Configure and compile x64 Release
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cmake --version
+          cmake --preset release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          if errorlevel 1 exit /b 1
+          cmake --build build\release --target In-Game_Patcher --parallel 2
+          if errorlevel 1 exit /b 1
+
+      - name: Stage MO2 package
+        shell: pwsh
+        run: |
+          $dll = @(Get-ChildItem build/release -Recurse -File -Filter 'In-Game_Patcher.dll')
+          if ($dll.Count -ne 1 -or $dll[0].Length -eq 0) { throw 'Expected one compiled In-Game_Patcher.dll' }
+          New-Item -ItemType Directory -Force -Path package/SKSE/Plugins | Out-Null
+          Copy-Item $dll[0].FullName -Destination package/SKSE/Plugins/
+          Get-FileHash package/SKSE/Plugins/In-Game_Patcher.dll
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: In-Game-Patcher-BOS-MO2
+          path: package/
+          if-no-files-found: error
