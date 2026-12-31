@@ -343,10 +343,10 @@ namespace MCP {
 
         auto bosMgr = BOSIniManager::GetSingleton();
 
-        std::string currentFile = bosMgr->GetFile();
-        if (currentFile.starts_with("Data//") || currentFile.starts_with("Data\\")) {
-            currentFile = currentFile.substr(5);
-        }
+        std::string currentFile =
+			std::filesystem::path(bosMgr->GetFile()).filename().string();
+			
+			
         std::string fileText = TrStMCP::current_file + currentFile;
         ImGui::Text(fileText.c_str());
 
@@ -358,7 +358,7 @@ namespace MCP {
             filesScanned = true;
             swapFiles.clear();
 
-            for (const auto& entry : std::filesystem::directory_iterator("Data")) {
+            for (const auto& entry : std::filesystem::directory_iterator("Data\\BaseObjectSwapper")) {
                 if (entry.is_regular_file()) {
                     auto path = entry.path();
                     auto u8name = path.filename().u8string();
@@ -386,7 +386,7 @@ namespace MCP {
                 bool isSelected = (i == selectedFile);
                 if (ImGui::Selectable(swapFiles[i].c_str(), isSelected)) {
                     selectedFile = i;
-                    bosMgr->SetFile("Data//" + swapFiles[i]);
+                    bosMgr->SetFile("Data\\BaseObjectSwapper\\" + swapFiles[i]);
                 }
                 if (isSelected) {
                     ImGui::SetItemDefaultFocus();
@@ -411,7 +411,7 @@ namespace MCP {
             if (ImGui::Button(TrStMCP::create.c_str())) {
                 if (std::strlen(newFileBuf) > 0) {
                     std::string newFileName = std::string(newFileBuf) + "_SWAP.ini";
-                    std::string fullPath = "Data//" + newFileName;
+                    std::string fullPath = "Data\\BaseObjectSwapper\\" + newFileName;
 
                     if (Utils::CreateNewBOSFile(fullPath)) {
                         bosMgr->SetFile(fullPath);
@@ -587,7 +587,7 @@ namespace MCP {
         static bool scaned = false;
         static auto resolver = BOSConflictResolver::GetSingleton();
         if (ImGui::Button("Scan for Conflicts") || scaned == false) {
-            resolver->Scan("Data");
+            resolver->Scan("Data\\BaseObjectSwapper");
             scaned = true;
         }
 
@@ -617,7 +617,7 @@ namespace MCP {
                                 for (auto& other : entries) {
                                     if (&other != &e) {
                                         resolver->CommentOut(other);
-                                        resolver->Scan("Data");
+                                        scaned = false;  // Rescan next frame after iteration ends.
                                     }
                                 }
                                 resolver->Apply(e);

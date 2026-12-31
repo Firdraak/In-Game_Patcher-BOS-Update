@@ -52,7 +52,7 @@ void BOSConflictResolver::ParseLine(const std::string& section, const std::strin
         rhs = line.substr(sep + 1);
     }
 
-    Entry e{lhs, rhs, "Data\\" + file, lineNum};
+    Entry e{lhs, rhs, "Data\\BaseObjectSwapper\\" + file, lineNum};
 
     auto& vec = conflicts[section][lhs];
     vec.push_back(e);

@@ -19,7 +19,7 @@ public:
 
     BOSConflictResolver() = default;
 
-    void Scan(const std::string& dataPath = "Data");
+    void Scan(const std::string& dataPath = "Data\\BaseObjectSwapper");
     const SectionConflicts& GetConflicts() const { return conflicts; }
 
     // Optionally: comment out specific entries in-place

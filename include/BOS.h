@@ -29,6 +29,6 @@ public:
     std::unordered_map<RE::FormID, BOSOriginalData> originalStates;
 
 private:
-    std::string filePath = "Data\\InGamePatcher_SWAP.ini";
+    std::string filePath = "Data\\BaseObjectSwapper\\InGamePatcher_SWAP.ini";
 
 };

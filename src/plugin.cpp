@@ -5,12 +5,14 @@
 #include "MCP.h"
 #include "Utils.h"
 #include "Translations.h"
+#include <filesystem>
 
 void OnMessage(SKSE::MessagingInterface::Message* message) {
     if (message->type == SKSE::MessagingInterface::kDataLoaded) {
 
         //This will create new files only if missing
-        Utils::CreateNewBOSFile("Data\\InGamePatcher_SWAP.ini");
+		std::filesystem::create_directories("Data\\BaseObjectSwapper");
+		Utils::CreateNewBOSFile("Data\\BaseObjectSwapper\\InGamePatcher_SWAP.ini");
         Utils::CreateNewKIDFile("Data\\InGamePatcher_KID.ini");
 
         const auto lang = Translations::GetValidLanguage();
